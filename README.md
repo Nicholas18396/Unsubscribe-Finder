@@ -5,6 +5,7 @@ By Cole Miller
 ## Gmail setup
 
 1. Go to [myaccount.google.com/apppasswords](https://myaccount.google.com/apppasswords).
+   If this step fails, go to google accounts and turn on 2-step verification
 2. Set the app name to **Unsubscribe Finder** and click **Create**.
 3. Copy the code Google generates.
 
