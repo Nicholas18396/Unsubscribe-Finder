@@ -123,7 +123,7 @@ def gmail_categories(M, days):
     cats = {}
     for cat in ("social", "promotions"):
         try:
-            typ, d = M.uid("search", None, "X-GM-RAW", f'"category:{cat} newer_than:{days}d"')
+            typ, d = M.uid("search", None, "X-GM-RAW", f'"category:{cat}{f" newer_than:{days}d" if days else ""}"')
             if typ == "OK" and d and d[0]:
                 for u in d[0].split():
                     cats[u] = cat
@@ -138,10 +138,16 @@ def fetch_headers(user, password, folder, days, max_msgs):
     typ, _ = M.select(f'"{folder}"', readonly=True)
     if typ != "OK":
         raise RuntimeError(f"Could not open folder {folder!r}")
-    since = (datetime.now() - timedelta(days=days)).strftime("%d-%b-%Y")
-    typ, data = M.uid("search", None, "SINCE", since)
-    uids = data[0].split()[-max_msgs:]
-    print(f"Found {len(uids)} messages in the last {days} days. Reading headers only...")
+    if days:
+        since = (datetime.now() - timedelta(days=days)).strftime("%d-%b-%Y")
+        typ, data = M.uid("search", None, "SINCE", since)
+    else:
+        typ, data = M.uid("search", None, "ALL")
+    uids = data[0].split()
+    if max_msgs:
+        uids = uids[-max_msgs:]
+    span = f"the last {days} days" if days else "all time"
+    print(f"Found {len(uids)} messages ({span}). Reading headers only - this can take a while on a big mailbox...")
     cats = gmail_categories(M, days)
     out = []
     fields = "FROM SUBJECT DATE LIST-UNSUBSCRIBE LIST-UNSUBSCRIBE-POST LIST-ID PRECEDENCE"
@@ -574,8 +580,8 @@ def main():
     p = argparse.ArgumentParser(description="Find Gmail senders you should unsubscribe from (read-only).")
     p.add_argument("--user", help="your Gmail address (or set GMAIL_ADDRESS)")
     p.add_argument("--folder", default="INBOX", help='default INBOX; use "[Gmail]/All Mail" to include archived mail')
-    p.add_argument("--days", type=int, default=180, help="how far back to look (default 180)")
-    p.add_argument("--max", type=int, default=3000, help="max messages to scan (default 3000)")
+    p.add_argument("--days", type=int, default=0, help="how far back to look (default 0 = all time)")
+    p.add_argument("--max", type=int, default=0, help="max messages to scan (default 0 = no limit)")
     p.add_argument("--ai", action="store_true", help="let Claude review borderline senders (needs ANTHROPIC_API_KEY)")
     p.add_argument("--model", default="claude-sonnet-5-5")
     p.add_argument("--out", default=".", help="folder for the report files")
