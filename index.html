@@ -57,10 +57,11 @@ a{color:var(--accent)}
   <div class="panel" id="pConnect">
     <h2>1. Connect your Gmail</h2>
     <div id="signedOut">
-      <label for="cid">Your Google OAuth Client ID</label>
-      <input id="cid" placeholder="123456789-abc....apps.googleusercontent.com" autocomplete="off" spellcheck="false">
+      <div id="testNote" class="mute" hidden>Click below and approve Gmail access. This app is in private testing, so your Gmail address has to be on the owner's tester list — if Google says “access blocked”, ask <span id="ownerName">the owner</span> to add you.</div>
+      <div id="cidBox"><label for="cid">Your Google OAuth Client ID</label>
+      <input id="cid" placeholder="123456789-abc....apps.googleusercontent.com" autocomplete="off" spellcheck="false"></div>
       <div class="row"><button class="primary" id="btnConnect">Sign in with Google</button></div>
-      <details>
+      <details id="helpBox">
         <summary>How do I get a Client ID? (one-time, ~5 minutes)</summary>
         <ol class="mute">
           <li>Go to <a href="https://console.cloud.google.com/" target="_blank" rel="noopener">console.cloud.google.com</a> and create a project.</li>
@@ -116,8 +117,12 @@ a{color:var(--accent)}
 
 <script src="https://accounts.google.com/gsi/client" async defer></script>
 <script>
-// Optional: paste your Client ID here so visitors of YOUR copy don't need to type it. (A Client ID is not a secret.)
+// OWNER SETTINGS ------------------------------------------------------------
+// Paste YOUR Google OAuth Client ID between the quotes. When it is set, visitors never see the Client ID box or the
+// setup steps — they just click "Sign in with Google". (A Client ID is not a secret; it is safe in a public page.)
 const DEFAULT_CLIENT_ID = '';
+// Optional: your name, shown in the "ask ___ to add you as a tester" message.
+const OWNER_NAME = '';
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -252,12 +257,17 @@ function connect(){
   const cid = $('cid').value.trim();
   if(!cid){ note('Paste your OAuth Client ID first (see the setup steps below the box).', true); return; }
   if(!(window.google && google.accounts && google.accounts.oauth2)){ note('Google sign-in is still loading — try again in a moment.', true); return; }
-  store.set('cid', cid);
+  if(!DEFAULT_CLIENT_ID) store.set('cid', cid);
   tokenClient = google.accounts.oauth2.initTokenClient({
     client_id: cid,
     scope: 'https://www.googleapis.com/auth/gmail.modify',
     callback: async resp => {
-      if(resp.error){ note('Sign-in failed: ' + (resp.error_description || resp.error), true); return; }
+      if(resp.error){
+        note(resp.error === 'access_denied'
+          ? 'Google blocked or cancelled the sign-in. If you saw “access blocked”, ask ' + (OWNER_NAME || 'the owner') + ' to add your Gmail address as a tester, then try again.'
+          : 'Sign-in failed: ' + (resp.error_description || resp.error), true);
+        return;
+      }
       token = resp.access_token;
       try{
         const p = await api('profile');
@@ -515,7 +525,13 @@ function download(name, lines){
 }
 
 // ------------------------------------------------------------ wire up
-$('cid').value = store.get('cid', DEFAULT_CLIENT_ID) || DEFAULT_CLIENT_ID;
+if(DEFAULT_CLIENT_ID){
+  $('cid').value = DEFAULT_CLIENT_ID;
+  $('cidBox').hidden = true; $('helpBox').hidden = true; $('testNote').hidden = false;
+  if(OWNER_NAME) $('ownerName').textContent = OWNER_NAME;
+}else{
+  $('cid').value = store.get('cid', '');
+}
 $('btnConnect').onclick = connect;
 $('btnOut').onclick = signOut;
 $('btnScan').onclick = scan;
