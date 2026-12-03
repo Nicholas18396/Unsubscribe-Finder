@@ -112,7 +112,7 @@ a{color:var(--accent)}
     <div class="row"><button id="btnCsv">Download report (CSV)</button><button id="btnLog">Download action log (CSV)</button></div>
   </div>
 
-  <div class="foot">Your emails are read in your browser using Google's Gmail API. Nothing is stored except your Client ID and your “keep/done” lists, in this browser's local storage.</div>
+  <div class="foot">Your emails are read in your browser using Google's Gmail API. Nothing is stored except your Client ID and your “keep/done” lists, in this browser's local storage. · <a href="privacy.html">Privacy policy</a></div>
 </div>
 
 <script src="https://accounts.google.com/gsi/client" async defer></script>
@@ -120,9 +120,9 @@ a{color:var(--accent)}
 // OWNER SETTINGS ------------------------------------------------------------
 // Paste YOUR Google OAuth Client ID between the quotes. When it is set, visitors never see the Client ID box or the
 // setup steps — they just click "Sign in with Google". (A Client ID is not a secret; it is safe in a public page.)
-const DEFAULT_CLIENT_ID = '818251345535-btc6e0gn6hi9emkncsihln0pnvpd9rlo.apps.googleusercontent.com';
+const DEFAULT_CLIENT_ID = '';
 // Optional: your name, shown in the "ask ___ to add you as a tester" message.
-const OWNER_NAME = 'Cole Miller';
+const OWNER_NAME = '';
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
