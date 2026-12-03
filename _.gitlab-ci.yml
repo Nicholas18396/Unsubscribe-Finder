@@ -1,0 +1,11 @@
+# Publishes index.html with GitLab Pages on every push to the default branch.
+pages:
+  stage: deploy
+  script:
+    - mkdir -p public
+    - cp index.html public/
+  artifacts:
+    paths:
+      - public
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
