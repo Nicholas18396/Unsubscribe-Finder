@@ -287,50 +287,6 @@ function signOut(){
 }
 
 // ------------------------------------------------------------ scan
-// ---- fast header reading: Gmail batch endpoint (up to 25 messages per request) + adaptive throttle that backs off only when Google pushes back
-const FIELDS = 'id,labelIds,internalDate,payload/headers', BATCH = 25, WORKERS = 6;
-let batchOK = true, pauseUntil = 0, penalty = 0;
-const isRate = (code, txt) => code === 429 || (code === 403 && /rate|quota/i.test(txt || ''));
-async function readBatch(chunk, qs){
-  const out = {msgs: [], retry: [], failed: 0};
-  const path = id => '/gmail/v1/users/me/messages/' + id + '?format=metadata&' + qs + '&fields=' + FIELDS;
-  if(batchOK){
-    const b = 'b' + Math.random().toString(36).slice(2);
-    const body = chunk.map((id, k) => '--' + b + '\r\nContent-Type: application/http\r\nContent-ID: <i' + k + '>\r\n\r\nGET ' + path(id) + '\r\n\r\n').join('') + '--' + b + '--';
-    let r = null;
-    try{ r = await fetch('https://www.googleapis.com/batch/gmail/v1', {method: 'POST', headers: {Authorization: 'Bearer ' + token, 'Content-Type': 'multipart/mixed; boundary=' + b}, body}); }
-    catch(e){ batchOK = false; }     // blocked (e.g. CORS): fall back to single requests
-    if(r){
-      if(r.status === 401){ signedOut(); throw new Error('Session expired — please sign in again.'); }
-      if(isRate(r.status, await r.clone().text().then(t => t.slice(0, 300)))){ out.retry = chunk.slice(); return out; }
-      if(!r.ok) batchOK = false;
-      else{
-        const text = await r.text(), bm = /boundary=(.+)$/i.exec(r.headers.get('content-type') || ''), seen = new Set();
-        if(bm) text.split('--' + bm[1].replace(/^"|"$/g, '')).forEach(part => {
-          const cm = /Content-ID:\s*<response-i(\d+)>/i.exec(part), sm = /HTTP\/\d(?:\.\d)?\s+(\d{3})/.exec(part); if(!cm || !sm) return;
-          const id = chunk[+cm[1]], code = +sm[1]; seen.add(id);
-          if(code === 200){ try{ out.msgs.push(parseMsg(JSON.parse(part.slice(part.indexOf('{', sm.index))))); }catch(e){ out.failed++; } }
-          else if(code === 401){ out.expired = true; }
-          else if(isRate(code, part)) out.retry.push(id);
-          else out.failed++;
-        });
-        if(out.expired){ signedOut(); throw new Error('Session expired — please sign in again.'); }
-        chunk.forEach(id => { if(!seen.has(id)) out.retry.push(id); });
-        return out;
-      }
-    }
-  }
-  let idx = 0;   // fallback: single requests, 4 at a time inside each worker
-  await Promise.all(Array.from({length: 4}, async () => {
-    while(idx < chunk.length){
-      const id = chunk[idx++];
-      try{ out.msgs.push(parseMsg(await api('messages/' + id + '?format=metadata&' + qs + '&fields=' + FIELDS))); }
-      catch(e){ if(/expired/i.test(e.message)) throw e; /Gmail API (429|403)/.test(e.message) ? out.retry.push(id) : out.failed++; }
-    }
-  }));
-  return out;
-}
-
 let scanMsgs = [], rowMap = new Map(), liveStatus = '', lastRefresh = 0;
 async function scan(){
   if(scanning || busy) return;
@@ -345,29 +301,23 @@ async function scan(){
     const ids = await listIds(q, max, n => { $('prog').textContent = 'Listing messages… ' + n.toLocaleString(); }, true);
     if(!ids.length){ note('No messages found for those settings.'); return; }
     const qs = ['From','Subject','Date','List-Unsubscribe','List-Unsubscribe-Post','List-Id','Precedence'].map(h => 'metadataHeaders=' + h).join('&');
-    let finished = 0, failed = 0, inflight = 0; const todo = ids.slice(), tries = new Map(); penalty = 0; pauseUntil = 0;
+    let i = 0, finished = 0, failed = 0;
     async function worker(){
-      while(!cancel && (todo.length || inflight)){
-        const wait = pauseUntil - Date.now(); if(wait > 0) await sleep(wait);
-        const chunk = todo.splice(0, BATCH);
-        if(!chunk.length){ await sleep(100); continue; }
-        inflight++;
-        let res;
-        try{ res = await readBatch(chunk, qs); }
-        catch(e){ inflight--; if(/expired/i.test(e.message)){ cancel = true; note(e.message, true); } else { failed += chunk.length; finished += chunk.length; } continue; }
-        inflight--;
-        res.msgs.forEach(m => scanMsgs.push(m)); finished += res.msgs.length; failed += res.failed; finished += res.failed;
-        res.retry.forEach(id => { const n = (tries.get(id) || 0) + 1; tries.set(id, n); if(n < 5) todo.push(id); else { failed++; finished++; } });
-        if(res.retry.length){ penalty = Math.min(Math.max(penalty * 2, 1000), 16000); pauseUntil = Date.now() + penalty; }
-        else if(penalty){ penalty = penalty < 500 ? 0 : Math.floor(penalty / 2); }
-        $('bar').style.width = (100 * finished / ids.length) + '%';
-        $('prog').textContent = 'Reading headers… ' + finished.toLocaleString() + ' / ' + ids.length.toLocaleString() + (penalty ? ' (slowing down to stay under Google’s limit)' : '') + ' — you can start reviewing below';
-        liveStatus = 'scan ' + Math.round(100 * finished / ids.length) + '% done';
+      while(i < ids.length && !cancel){
+        const id = ids[i++];
+        try{ scanMsgs.push(parseMsg(await api('messages/' + id + '?format=metadata&' + qs))); }
+        catch(e){ failed++; if(/expired/i.test(e.message)){ cancel = true; note(e.message, true); } }
+        finished++;
+        if(finished % 20 === 0 || finished === ids.length){
+          $('bar').style.width = (100 * finished / ids.length) + '%';
+          $('prog').textContent = 'Reading headers… ' + finished.toLocaleString() + ' / ' + ids.length.toLocaleString() + ' — you can start reviewing below';
+          liveStatus = 'scan ' + Math.round(100 * finished / ids.length) + '% done';
+        }
         const now = Date.now();
-        if(now - lastRefresh > (rows.length ? 2500 : 800)){ lastRefresh = now; refreshLive(); }
+        if(now - lastRefresh > (rows.length ? 2500 : 800)){ lastRefresh = now; refreshLive(); }   // flagged senders appear while the scan continues
       }
     }
-    await Promise.all(Array.from({length: WORKERS}, worker));
+    await Promise.all(Array.from({length: 10}, worker));
     if(!scanMsgs.length){ note('Could not read any messages.' + (failed ? ' (' + failed + ' errors)' : ''), true); return; }
     rows = analyze(scanMsgs);
     const key = $('akey').value.trim();
